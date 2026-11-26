@@ -23,6 +23,7 @@
 
 pub mod any_image;
 pub mod blp;
+pub mod dds;
 pub mod error;
 pub mod traits;
 

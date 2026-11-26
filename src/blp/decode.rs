@@ -183,7 +183,7 @@ fn dxt(kind: Encoding, data: &[u8], w: u32, h: u32, alpha_bits: u32) -> Result<V
 
 /// The 16 texels of a color block: two RGB565 endpoints and 2-bit
 /// indices. DXT1 with `c0 <= c1` has three colors and transparent black.
-fn color_block(block: &[u8], dxt1: bool) -> [[u8; 4]; 16] {
+pub(crate) fn color_block(block: &[u8], dxt1: bool) -> [[u8; 4]; 16] {
     let c0 = u16::from_le_bytes([block[0], block[1]]);
     let c1 = u16::from_le_bytes([block[2], block[3]]);
     let (a, b) = (rgb565(c0), rgb565(c1));
@@ -201,7 +201,7 @@ fn color_block(block: &[u8], dxt1: bool) -> [[u8; 4]; 16] {
 }
 
 /// The 16 alphas of a DXT5 alpha block: two endpoints and 3-bit indices.
-fn alpha_block(block: &[u8]) -> [u8; 16] {
+pub(crate) fn alpha_block(block: &[u8]) -> [u8; 16] {
     let (a0, a1) = (block[0] as u16, block[1] as u16);
     let mut values = [0u8; 8];
     values[0] = a0 as u8;
