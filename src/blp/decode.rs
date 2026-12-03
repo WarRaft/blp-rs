@@ -23,7 +23,7 @@ impl Blp {
     pub fn decode_data(&self, frame: &Frame, data: &[u8], buf: &[u8]) -> Result<RgbaImage, BlpError> {
         let (w, h) = (frame.width, frame.height);
         let rgba = match self.encoding()? {
-            Encoding::Jpeg => return jpeg(self.header_data(buf)?, data, self.alpha_bits),
+            Encoding::Jpeg => return jpeg(self.header_data(buf)?, data),
             Encoding::Palette => palette(self.header_data(buf)?, data, self.alpha_bits, pixels(w, h)?)?,
             Encoding::Bgra => bgra(data, pixels(w, h)?)?,
             kind => dxt(kind, data, w, h, self.alpha_bits)?,
@@ -53,15 +53,17 @@ fn truncated(key: &'static str, need: usize, have: usize) -> BlpError {
 /// A JPEG mip: the shared header followed by the mip's own bytes. The
 /// channels are stored as CMYK holding B, G, R, A. Decoded as the game
 /// does ([`ijl`]: to the byte); one the game's call wouldn't decode so
-/// (not four channels, subsampled, …) by jpeg-decoder.
-fn jpeg(header: &[u8], data: &[u8], alpha_bits: u32) -> Result<RgbaImage, BlpError> {
+/// (not four channels, subsampled, …) by jpeg-decoder. The alpha is the
+/// fourth channel whatever `alpha_bits` says: the game copies all four
+/// into its A8R8G8B8 texture (game.dll+0x78b2c0), and some of its own
+/// textures with no alpha bits hold 0 or 99 there.
+fn jpeg(header: &[u8], data: &[u8]) -> Result<RgbaImage, BlpError> {
     let mut full = Vec::with_capacity(header.len() + data.len());
     full.extend_from_slice(header);
     full.extend_from_slice(data);
-    let opaque = alpha_bits == 0;
 
     if let Some((w, h, pixels)) = ijl::decode(&full) {
-        let rgba = pixels.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0], if opaque { 255 } else { p[3] }]).collect();
+        let rgba = pixels.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0], p[3]]).collect();
         return Ok(RgbaImage::from_raw(w, h, rgba).expect("the decoder fills the whole image"));
     }
 
@@ -78,7 +80,7 @@ fn jpeg(header: &[u8], data: &[u8], alpha_bits: u32) -> Result<RgbaImage, BlpErr
         // jpeg-decoder inverts CMYK, as Adobe stores it; BLP doesn't.
         PixelFormat::CMYK32 => pixels
             .chunks_exact(4)
-            .flat_map(|p| [255 - p[2], 255 - p[1], 255 - p[0], if opaque { 255 } else { 255 - p[3] }])
+            .flat_map(|p| [255 - p[2], 255 - p[1], 255 - p[0], 255 - p[3]])
             .collect(),
         PixelFormat::RGB24 => pixels
             .chunks_exact(3)
@@ -104,14 +106,15 @@ fn jpeg(header: &[u8], data: &[u8], alpha_bits: u32) -> Result<RgbaImage, BlpErr
 }
 
 /// A palette mip: one index per pixel, then the alpha packed at
-/// `alpha_bits` per pixel, low bits first.
+/// `alpha_bits` per pixel, low bits first. As the game (game.dll+0x78aaa0):
+/// the palette's own alpha unused, and alpha bits other than 1, 4, 8
+/// opaque with no alpha read.
 fn palette(palette: &[u8], data: &[u8], alpha_bits: u32, n: usize) -> Result<Vec<u8>, BlpError> {
     let alpha_len = match alpha_bits {
-        0 => 0,
         1 => n.div_ceil(8),
         4 => n.div_ceil(2),
         8 => n,
-        _ => return Err(BlpError::new("blp.alpha-bits.unsupported").with_arg("alpha_bits", alpha_bits)),
+        _ => 0,
     };
     if data.len() < n + alpha_len {
         return Err(truncated("blp.palette.truncated", n + alpha_len, data.len()));
@@ -272,5 +275,13 @@ mod tests {
         let out = palette(&pal, &data, 1, 2).unwrap();
         assert_eq!(out, [30, 20, 10, 0, 30, 20, 10, 255]);
         assert!(palette(&pal, &data[..2], 1, 2).is_err());
+    }
+
+    #[test]
+    fn palette_with_other_alpha_bits_is_opaque() {
+        let mut pal = vec![0u8; 1024];
+        pal[4..8].copy_from_slice(&[10, 20, 30, 7]);
+        let out = palette(&pal, &[1, 1], 2, 2).unwrap();
+        assert_eq!(out, [30, 20, 10, 255, 30, 20, 10, 255]);
     }
 }

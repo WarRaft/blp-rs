@@ -19,6 +19,11 @@ Warcraft III modding.
   texture the game loads (wc3-run, `WC3RUN_SHADOW=1`); a JPEG the game's
   call wouldn't decode that way (not four channels of 1x1) falls back to
   jpeg-decoder. wc3-run decodes the game's textures with it.
+- **Alpha as the game reads it**: a JPEG mip's alpha is its fourth
+  channel even with no alpha bits (the game copies all four into its
+  texture; some of its own textures hold 0 there); a palette mip's
+  alpha bits other than 1, 4, 8 read as opaque, the palette's own alpha
+  unused.
 - **Writes BLP1 JPEG** with any choice of mips, from any input image.
 - **Any input**: PNG, JPEG, GIF, PSD and everything else the
   [`image`](https://github.com/image-rs/image) crate reads, behind one API.
