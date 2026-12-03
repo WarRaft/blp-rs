@@ -5,6 +5,7 @@
 #[allow(clippy::module_inception)]
 mod blp;
 pub(crate) mod decode;
+pub mod ijl;
 #[cfg(feature = "encode")]
 mod encode;
 mod parse;

@@ -33,7 +33,7 @@ mod jpg;
 mod psd;
 
 pub use crate::any_image::{AnyImage, AnyImageData, EncodeMipOptions, EncodeOptions};
-pub use crate::blp::{Blp, Encoding, Frame, TextureType, Version};
+pub use crate::blp::{Blp, Encoding, Frame, TextureType, Version, ijl};
 pub use crate::error::BlpError;
 pub use crate::traits::{FormatDetector, ImageDecoder};
 pub use image::{self, DynamicImage, RgbaImage};

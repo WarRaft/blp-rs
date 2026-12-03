@@ -1,6 +1,6 @@
 use crate::{
     BlpError,
-    blp::{Blp, Encoding, Frame, Version},
+    blp::{Blp, Encoding, Frame, Version, ijl},
 };
 use image::RgbaImage;
 use jpeg_decoder::{Decoder, PixelFormat};
@@ -51,11 +51,19 @@ fn truncated(key: &'static str, need: usize, have: usize) -> BlpError {
 }
 
 /// A JPEG mip: the shared header followed by the mip's own bytes. The
-/// channels are stored as CMYK holding B, G, R, A.
+/// channels are stored as CMYK holding B, G, R, A. Decoded as the game
+/// does ([`ijl`]: to the byte); one the game's call wouldn't decode so
+/// (not four channels, subsampled, …) by jpeg-decoder.
 fn jpeg(header: &[u8], data: &[u8], alpha_bits: u32) -> Result<RgbaImage, BlpError> {
     let mut full = Vec::with_capacity(header.len() + data.len());
     full.extend_from_slice(header);
     full.extend_from_slice(data);
+    let opaque = alpha_bits == 0;
+
+    if let Some((w, h, pixels)) = ijl::decode(&full) {
+        let rgba = pixels.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0], if opaque { 255 } else { p[3] }]).collect();
+        return Ok(RgbaImage::from_raw(w, h, rgba).expect("the decoder fills the whole image"));
+    }
 
     let mut dec = Decoder::new(full.as_slice());
     let pixels = dec
@@ -65,7 +73,6 @@ fn jpeg(header: &[u8], data: &[u8], alpha_bits: u32) -> Result<RgbaImage, BlpErr
         .info()
         .ok_or_else(|| BlpError::new("blp.jpeg.no-info"))?;
     let (w, h) = (info.width as u32, info.height as u32);
-    let opaque = alpha_bits == 0;
 
     let rgba: Vec<u8> = match info.pixel_format {
         // jpeg-decoder inverts CMYK, as Adobe stores it; BLP doesn't.

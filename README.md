@@ -12,6 +12,13 @@ Warcraft III modding.
   Warcraft), stored as JPEG, palette (1, 4 or 8 bits of alpha), DXT1,
   DXT3, DXT5 or raw BGRA. BLP0 (the Warcraft III beta) keeps its mips in
   separate files; `Blp::decode_data` decodes them.
+- **JPEG mips as the game decodes them**, to the byte (`blp::ijl`):
+  Warcraft III's ijl15.dll (Intel's JPEG library) reproduced as the game
+  calls it — the Huffman codes, its 16-bit dequantization, its integer
+  IDCT, the channels as stored. Checked against the library on every
+  texture the game loads (wc3-run, `WC3RUN_SHADOW=1`); a JPEG the game's
+  call wouldn't decode that way (not four channels of 1x1) falls back to
+  jpeg-decoder. wc3-run decodes the game's textures with it.
 - **Writes BLP1 JPEG** with any choice of mips, from any input image.
 - **Any input**: PNG, JPEG, GIF, PSD and everything else the
   [`image`](https://github.com/image-rs/image) crate reads, behind one API.
