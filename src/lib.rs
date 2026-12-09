@@ -25,6 +25,7 @@ pub mod any_image;
 pub mod blp;
 pub mod dds;
 pub mod error;
+pub mod key;
 pub mod traits;
 
 mod gif;

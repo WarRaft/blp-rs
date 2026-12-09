@@ -9,7 +9,8 @@ JASS-Tree-sitter-Rust.
 
 - **Code:** `src/blp/` — `parse.rs` (header, where each mip lives),
   `decode.rs` (a mip to RGBA), `ijl.rs` (JPEG as the game decodes it),
-  `encode.rs` (BLP1 JPEG); `src/any_image.rs` (`AnyImage`: any input,
+  `encode.rs` (BLP1 JPEG); `src/key.rs` (the asset store's: `texture_key`,
+  `perceptual`); `src/any_image.rs` (`AnyImage`: any input,
   one API); `dds.rs`, `gif.rs`, `psd.rs`, `jpg.rs` (formats); `src/error/`.
 - **Build / test:** `cargo test`; `cargo test --no-default-features` (the
   pure-Rust build). Publish: `cargo-publish.sh`.
@@ -32,6 +33,12 @@ JASS-Tree-sitter-Rust.
   own textures hold 0 there); a palette mip's alpha bits other than 1, 4,
   8 read as opaque; the palette's own alpha is unused.
 - **A bad file is an error, never a panic** (truncated, corrupt).
+- **A texture is known by its first mip's pixels** (`key`: the SHA-256 of
+  `pixels1`, width, height, RGBA, the site's `pixels.rs` too; website-rs
+  README "Asset store"): decoded as the game does, so the key is what
+  1.26a draws. Textures alike by `perceptual`: a DCT's 64 bits of the
+  light (made 32×32), an 8×8 mask of the alpha (a DCT of a mask flips
+  with noise).
 
 ## Reference
 
