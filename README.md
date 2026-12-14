@@ -8,7 +8,7 @@ JASS-Tree-sitter-Rust.
 ## At a glance
 
 - **Code:** `src/blp/` — `parse.rs` (header, where each mip lives),
-  `decode.rs` (a mip to RGBA), `ijl.rs` (JPEG as the game decodes it),
+  `decode.rs` (a mip to RGBA), `ijl.rs` (JPEG as the game decodes it: every kind ijl15.dll reads; its tests' JPEGs in `ijl-tests/`),
   `encode.rs` (BLP1 JPEG); `src/key.rs` (the asset store's: `texture_key`,
   `perceptual`); `src/any_image.rs` (`AnyImage`: any input,
   one API); `dds.rs`, `gif.rs`, `psd.rs`, `jpg.rs` (formats); `src/error/`.
@@ -25,9 +25,11 @@ JASS-Tree-sitter-Rust.
   `blp::ijl`: Warcraft III's ijl15.dll (Intel's JPEG library) reproduced
   as the game calls it — its Huffman codes, 16-bit dequantization,
   integer IDCT, channels as stored. Checked against the library on every
-  texture the game loads (wc3-run, `WC3RUN_SHADOW=1`). A JPEG the game's
-  call wouldn't decode that way (not four channels of 1x1) falls back to
-  jpeg-decoder.
+  texture the game loads (wc3-run, `WC3RUN_SHADOW=1`). Every kind it
+  reads is read so (subsampled, progressive, restarts, several scans;
+  `ijl::image`: one to four channels), one with no end refused. BLPs with
+  other than four channels, and those refused, are still read by
+  jpeg-decoder (its colors converted: not what the game shows).
 - **Alpha as the game reads it:** a JPEG mip's alpha is its fourth
   channel even with no alpha bits (the game copies all four; some of its
   own textures hold 0 there); a palette mip's alpha bits other than 1, 4,

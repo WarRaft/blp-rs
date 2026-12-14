@@ -7,30 +7,117 @@
 //! channels as they are stored, rows from the top.
 //!
 //! Checked against the library itself by wc3-run (`WC3RUN_SHADOW=1`: the
-//! game's every texture decoded by both, compared). A JPEG this doesn't
-//! decode (not baseline, not four channels of 1x1, restarts) is `None`:
-//! not one the game's call decodes this way.
+//! game's every texture decoded by both, compared; `examples/ijl.rs`: JPEGs
+//! of every kind). It reads any Huffman JPEG of 8 bits: one to four
+//! channels, subsampled (each sample repeated over its pixels), several
+//! scans, progressive, with restarts. One that doesn't end (no EOI) or is
+//! broken it refuses, and so the game has no such texture: `None` here.
 
-/// The pixels (rows from the top, four bytes each: the channels as
-/// stored) of a JPEG the game decodes, its width and height.
-pub fn decode(data: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
-    Jpeg::decode(data)
+/// A JPEG the game decodes.
+pub struct Image {
+    pub width: u32,
+    pub height: u32,
+    /// The channels it has (1..=4): the library leaves the rest of a
+    /// pixel's four bytes alone.
+    pub channels: usize,
+    /// The sides of what's decoded: whole blocks (MCUs), which the library
+    /// writes as far as the bitmap it's given goes.
+    pub full: (u32, u32),
+    /// `full`'s pixels, rows from the top, four bytes each: the channels
+    /// as stored, 0 for those there are none of.
+    pub pixels: Vec<u8>,
 }
 
-/// A baseline JPEG of four channels, each 8x8 blocks one by one (no
-/// subsampling, no restarts), decoded as the library does: its
-/// dequantization (16-bit products), its integer IDCT ([`idct`]), its
-/// channels stored as they are. Anything else: `None` (the library's).
+/// The pixels (rows from the top, four bytes each: the channels as
+/// stored) of a JPEG of four channels the game decodes, its width and
+/// height.
+pub fn decode(data: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    let i = image(data).filter(|i| i.channels == 4)?;
+    let (w, row) = (i.width as usize * 4, i.full.0 as usize * 4);
+    let pixels = if w == row {
+        let mut p = i.pixels;
+        p.truncate(w * i.height as usize);
+        p
+    } else {
+        i.pixels.chunks_exact(row).take(i.height as usize).flat_map(|r| &r[..w]).copied().collect()
+    };
+    Some((i.width, i.height, pixels))
+}
+
+/// A JPEG of any number of channels as the game's call decodes it.
+pub fn image(data: &[u8]) -> Option<Image> {
+    Jpeg { data, at: 0, quant: [[0; 64]; 4], tables: Default::default(), restart: 0 }.read()
+}
+
 struct Jpeg<'a> {
     data: &'a [u8],
     at: usize,
     quant: [[i16; 64]; 4],
     /// Huffman tables: DC 0..4, AC 4..8.
     tables: [Option<Huffman>; 8],
+    /// MCUs between restarts (0: none).
+    restart: usize,
 }
 
-/// A frame (SOF0): width, height, each channel's (id, quantization table).
-type Sof = (u32, u32, Vec<(u8, usize)>);
+/// A frame's channel: its sampling, its blocks (in whole MCUs).
+struct Channel {
+    id: u8,
+    h: usize,
+    v: usize,
+    quant: usize,
+    /// Its blocks in a row and rows of them: whole MCUs', its own.
+    stored: (usize, usize),
+    own: (usize, usize),
+    /// A progressive one's coefficients, block by block, till the end.
+    coefs: Vec<[i16; 64]>,
+}
+
+/// A frame (SOF0, SOF1, SOF2) and what's decoded of it.
+struct Sof {
+    image: Image,
+    progressive: bool,
+    /// The most samples across and down (an MCU's blocks), MCUs.
+    most: (usize, usize),
+    mcus: (usize, usize),
+    channels: Vec<Channel>,
+}
+
+impl Sof {
+    /// A channel's block's samples put in the image: each over its pixels.
+    fn put(&mut self, c: usize, bx: usize, by: usize, samples: &[u8; 64]) {
+        let ch = &self.channels[c];
+        let (sx, sy) = (self.most.0 / ch.h, self.most.1 / ch.v);
+        let row = self.image.full.0 as usize * 4;
+        for (y, line) in samples.chunks_exact(8).enumerate() {
+            for py in (by * 8 + y) * sy..(by * 8 + y + 1) * sy {
+                let at = py * row + bx * 8 * sx * 4;
+                let out = &mut self.image.pixels[at..at + 8 * sx * 4];
+                for (p, d) in out.chunks_exact_mut(4).enumerate() {
+                    d[c] = line[if sx == 1 { p } else { p / sx }];
+                }
+            }
+        }
+    }
+}
+
+/// A scan's header: its channels (with the tables' numbers), the
+/// coefficients it gives and their bits.
+struct Scan {
+    channels: Vec<(usize, usize, usize)>,
+    start: usize,
+    end: usize,
+    high: u32,
+    low: u32,
+}
+
+/// The library's dequantization (16-bit products) and IDCT.
+fn samples(block: &[i16; 64], quant: &[i16; 64]) -> [u8; 64] {
+    let mut b = *block;
+    for (b, &q) in b.iter_mut().zip(quant) {
+        *b = (*b as i32).wrapping_mul(q as i32) as i16;
+    }
+    idct(&b)
+}
 
 /// A Huffman table as JPEG's F.2.2.3 decodes it.
 #[derive(Clone)]
@@ -110,6 +197,16 @@ impl Bits<'_> {
         None
     }
 
+    /// On to after the next restart marker.
+    fn restart(&mut self) -> Option<()> {
+        self.n = 0;
+        while !matches!(self.data.get(self.at..self.at + 2)?, [0xFF, 0xD0..=0xD7]) {
+            self.at += 1;
+        }
+        self.at += 2;
+        Some(())
+    }
+
     /// `s` bits as JPEG's EXTEND makes them a value.
     fn value(&mut self, s: u8) -> i32 {
         if s == 0 {
@@ -131,160 +228,306 @@ impl<'a> Jpeg<'a> {
         Some((self.u8()? as usize) << 8 | self.u8()? as usize)
     }
 
-    fn decode(data: &'a [u8]) -> Option<(u32, u32, Vec<u8>)> {
-        let mut j = Jpeg { data, at: 0, quant: [[0; 64]; 4], tables: Default::default() };
-        if j.u16()? != 0xFFD8 {
+    fn read(mut self) -> Option<Image> {
+        if self.u16()? != 0xFFD8 {
             return None;
         }
         let mut frame: Option<Sof> = None;
+        let mut scanned = false;
         loop {
-            if j.u8()? != 0xFF {
+            if self.u8()? != 0xFF {
                 return None;
             }
-            let mut marker = j.u8()?;
+            let mut marker = self.u8()?;
             while marker == 0xFF {
-                marker = j.u8()?;
+                marker = self.u8()?;
             }
-            let len = j.u16()?.checked_sub(2)?;
-            let end = j.at + len;
-            if end > data.len() {
+            // EOI.
+            if marker == 0xD9 {
+                return frame.filter(|_| scanned).map(|f| self.finish(f));
+            }
+            let len = self.u16()?.checked_sub(2)?;
+            let end = self.at + len;
+            if end > self.data.len() {
                 return None;
             }
             match marker {
                 // DQT
                 0xDB => {
-                    while j.at < end {
-                        let pq = j.u8()?;
+                    while self.at < end {
+                        let pq = self.u8()?;
                         let (precision, t) = (pq >> 4, (pq & 15) as usize);
                         if t > 3 {
                             return None;
                         }
                         for &k in &ZIGZAG {
-                            let q = if precision == 0 { j.u8()? as i16 } else { j.u16()? as i16 };
-                            j.quant[t][k] = q;
+                            let q = if precision == 0 { self.u8()? as i16 } else { self.u16()? as i16 };
+                            self.quant[t][k] = q;
                         }
                     }
                 }
                 // DHT
                 0xC4 => {
-                    while j.at < end {
-                        let tc = j.u8()?;
+                    while self.at < end {
+                        let tc = self.u8()?;
                         let (class, t) = ((tc >> 4) as usize, (tc & 15) as usize);
                         if class > 1 || t > 3 {
                             return None;
                         }
-                        let counts = data.get(j.at..j.at + 16)?.to_vec();
-                        j.at += 16;
+                        let counts = self.data.get(self.at..self.at + 16)?;
+                        self.at += 16;
                         let n: usize = counts.iter().map(|&c| c as usize).sum();
-                        let values = data.get(j.at..j.at + n)?;
-                        j.at += n;
-                        j.tables[class * 4 + t] = Some(Huffman::new(&counts, values));
+                        let values = self.data.get(self.at..self.at + n)?;
+                        self.at += n;
+                        self.tables[class * 4 + t] = Some(Huffman::new(counts, values));
                     }
                 }
-                // SOF0, baseline: 8 bits, four channels of 1x1.
-                0xC0 => {
-                    if j.u8()? != 8 {
-                        return None;
-                    }
-                    let (h, w) = (j.u16()? as u32, j.u16()? as u32);
-                    let n = j.u8()?;
-                    if n != 4 || w == 0 || h == 0 {
-                        return None;
-                    }
-                    let mut channels = Vec::new();
-                    for _ in 0..n {
-                        let (id, hv, t) = (j.u8()?, j.u8()?, j.u8()?);
-                        if hv != 0x11 || t > 3 {
-                            return None;
-                        }
-                        channels.push((id, t as usize));
-                    }
-                    frame = Some((w, h, channels));
-                }
-                // SOS: one scan of every channel.
+                // DRI
+                0xDD => self.restart = self.u16()?,
+                // SOF0, SOF1 (baseline), SOF2 (progressive).
+                0xC0..=0xC2 if frame.is_none() => frame = Some(self.frame(marker == 0xC2)?),
                 0xDA => {
-                    let (w, h, channels) = frame?;
-                    if j.u8()? as usize != channels.len() {
-                        return None;
+                    let f = frame.as_mut()?;
+                    let scan = self.scan_header(f)?;
+                    self.at = end;
+                    self.scan(f, &scan)?;
+                    scanned = true;
+                    // On to the next marker, whatever is before it.
+                    while !matches!(self.data.get(self.at..self.at + 2)?, [0xFF, 1..=0xCF | 0xD8..=0xFE]) {
+                        self.at += 1;
                     }
-                    let mut tables = Vec::new();
-                    for &(id, q) in &channels {
-                        let (sid, td) = (j.u8()?, j.u8()?);
-                        if sid != id {
-                            return None;
-                        }
-                        let dc = j.tables[(td >> 4) as usize].clone()?;
-                        let ac = j.tables[4 + (td & 15) as usize].clone()?;
-                        tables.push((dc, ac, q));
-                    }
-                    if (j.u8()?, j.u8()?, j.u8()?) != (0, 63, 0) {
-                        return None;
-                    }
-                    return j.scan(w, h, &tables);
+                    continue;
                 }
-                // Other markers (APPn, COM) skipped; the rest not ours.
+                // APPn, COM.
                 0xE0..=0xEF | 0xFE => {}
                 _ => return None,
             }
-            j.at = end;
+            self.at = end;
         }
     }
 
-    fn scan(&self, w: u32, h: u32, tables: &[(Huffman, Huffman, usize)]) -> Option<(u32, u32, Vec<u8>)> {
+    fn frame(&mut self, progressive: bool) -> Option<Sof> {
+        if self.u8()? != 8 {
+            return None;
+        }
+        let (h, w) = (self.u16()?, self.u16()?);
+        let n = self.u8()? as usize;
+        if !(1..=4).contains(&n) || w == 0 || h == 0 {
+            return None;
+        }
+        let mut channels = Vec::new();
+        for _ in 0..n {
+            let (id, hv, t) = (self.u8()?, self.u8()?, self.u8()?);
+            let (h, v) = ((hv >> 4) as usize, (hv & 15) as usize);
+            if !(1..=4).contains(&h) || !(1..=4).contains(&v) || t > 3 {
+                return None;
+            }
+            channels.push(Channel { id, h, v, quant: t as usize, stored: (0, 0), own: (0, 0), coefs: Vec::new() });
+        }
+        let most = (channels.iter().map(|c| c.h).max()?, channels.iter().map(|c| c.v).max()?);
+        let mcus = (w.div_ceil(8 * most.0), h.div_ceil(8 * most.1));
+        for c in &mut channels {
+            if most.0 % c.h != 0 || most.1 % c.v != 0 {
+                return None;
+            }
+            c.stored = (mcus.0 * c.h, mcus.1 * c.v);
+            c.own = ((w * c.h).div_ceil(most.0 * 8), (h * c.v).div_ceil(most.1 * 8));
+        }
+        let full = (mcus.0 * most.0 * 8, mcus.1 * most.1 * 8);
+        // Larger than any texture: not held in memory for a broken one.
+        if full.0 * full.1 > 1 << 26 {
+            return None;
+        }
+        for c in channels.iter_mut().filter(|_| progressive) {
+            c.coefs = vec![[0; 64]; c.stored.0 * c.stored.1];
+        }
+        let image = Image { width: w as u32, height: h as u32, channels: n, full: (full.0 as u32, full.1 as u32), pixels: vec![0; full.0 * full.1 * 4] };
+        Some(Sof { image, progressive, most, mcus, channels })
+    }
+
+    fn scan_header(&mut self, f: &Sof) -> Option<Scan> {
+        let n = self.u8()? as usize;
+        if !(1..=f.channels.len()).contains(&n) {
+            return None;
+        }
+        let mut channels = Vec::new();
+        for _ in 0..n {
+            let (id, t) = (self.u8()?, self.u8()?);
+            let (dc, ac) = ((t >> 4) as usize, (t & 15) as usize);
+            if dc > 3 || ac > 3 {
+                return None;
+            }
+            channels.push((f.channels.iter().position(|c| c.id == id)?, dc, 4 + ac));
+        }
+        let (start, end, bits) = (self.u8()? as usize, self.u8()? as usize, self.u8()? as u32);
+        let s = Scan { channels, start, end, high: bits >> 4, low: bits & 15 };
+        let right = if f.progressive { s.start <= s.end && s.end < 64 && (s.start > 0 || s.end == 0) && (s.start == 0 || n == 1) && s.low < 14 } else { (start, end, bits) == (0, 63, 0) };
+        right.then_some(s)
+    }
+
+    /// A scan's blocks: a baseline one's to the image at once, a
+    /// progressive one's bits added to their coefficients.
+    fn scan(&mut self, f: &mut Sof, s: &Scan) -> Option<()> {
+        let tables: Vec<(Option<Huffman>, Option<Huffman>)> = s.channels.iter().map(|&(_, dc, ac)| (self.tables[dc].clone(), self.tables[ac].clone())).collect();
         let mut bits = Bits { data: self.data, at: self.at, acc: 0, n: 0 };
-        let (bw, bh) = (w.div_ceil(8) as usize, h.div_ceil(8) as usize);
-        let mut out = vec![0u8; (w * h * 4) as usize];
         let mut pred = [0i32; 4];
-        for by in 0..bh {
-            for bx in 0..bw {
-                for (c, (dc, ac, q)) in tables.iter().enumerate() {
-                    let mut block = [0i16; 64];
-                    let s = bits.decode(dc)?;
-                    if s > 11 {
-                        return None;
-                    }
-                    pred[c] += bits.value(s);
-                    block[0] = pred[c] as i16;
-                    let mut k = 1;
-                    while k < 64 {
-                        let rs = bits.decode(ac)?;
-                        let (r, s) = (rs >> 4, rs & 15);
-                        if s == 0 {
-                            if r != 15 {
-                                break;
+        let mut run = 0;
+        // One channel alone: its own blocks, one by one; more: by MCUs.
+        let alone = s.channels.len() == 1;
+        let (across, down) = if alone { f.channels[s.channels[0].0].own } else { f.mcus };
+        for m in 0..across * down {
+            if self.restart > 0 && m > 0 && m % self.restart == 0 {
+                bits.restart()?;
+                (pred, run) = ([0; 4], 0);
+            }
+            let (mx, my) = (m % across, m / across);
+            for (&(c, ..), (dc, ac)) in s.channels.iter().zip(&tables) {
+                let (h, v) = if alone { (1, 1) } else { (f.channels[c].h, f.channels[c].v) };
+                for b in 0..h * v {
+                    let (bx, by) = (mx * h + b % h, my * v + b / h);
+                    if f.progressive {
+                        let at = by * f.channels[c].stored.0 + bx;
+                        let block = &mut f.channels[c].coefs[at];
+                        match (s.start, s.high) {
+                            (0, 0) => {
+                                pred[c] += bits.dc(dc.as_ref()?)?;
+                                block[0] = (pred[c] << s.low) as i16;
                             }
-                            k += 16;
-                            continue;
+                            (0, _) => block[0] |= (bits.bit() as i16) << s.low,
+                            (_, 0) => bits.ac_first(ac.as_ref()?, block, s, &mut run)?,
+                            _ => bits.ac_refined(ac.as_ref()?, block, s, &mut run)?,
                         }
-                        k += r as usize;
-                        if k > 63 {
-                            return None;
-                        }
-                        block[ZIGZAG[k]] = bits.value(s) as i16;
-                        k += 1;
-                    }
-                    // The library's dequantization: 16-bit products.
-                    for (b, &q) in block.iter_mut().zip(&self.quant[*q]) {
-                        *b = (*b as i32).wrapping_mul(q as i32) as i16;
-                    }
-                    let samples = idct(&block);
-                    for y in 0..8 {
-                        let py = by * 8 + y;
-                        if py >= h as usize {
-                            break;
-                        }
-                        for x in 0..8 {
-                            let px = bx * 8 + x;
-                            if px >= w as usize {
-                                break;
-                            }
-                            out[(py * w as usize + px) * 4 + c] = samples[y * 8 + x];
-                        }
+                    } else {
+                        let mut block = [0i16; 64];
+                        pred[c] += bits.dc(dc.as_ref()?)?;
+                        block[0] = pred[c] as i16;
+                        bits.ac(ac.as_ref()?, &mut block)?;
+                        let samples = samples(&block, &self.quant[f.channels[c].quant]);
+                        f.put(c, bx, by, &samples);
                     }
                 }
             }
         }
-        Some((w, h, out))
+        self.at = bits.at;
+        Some(())
+    }
+
+    fn finish(&self, mut f: Sof) -> Image {
+        for c in 0..f.channels.len() {
+            let (across, quant) = (f.channels[c].stored.0, self.quant[f.channels[c].quant]);
+            for (i, block) in std::mem::take(&mut f.channels[c].coefs).iter().enumerate() {
+                f.put(c, i % across, i / across, &samples(block, &quant));
+            }
+        }
+        f.image
+    }
+}
+
+impl Bits<'_> {
+    /// A DC coefficient's difference.
+    fn dc(&mut self, t: &Huffman) -> Option<i32> {
+        let s = self.decode(t)?;
+        (s <= 11).then(|| self.value(s))
+    }
+
+    /// A baseline block's other coefficients.
+    fn ac(&mut self, t: &Huffman, block: &mut [i16; 64]) -> Option<()> {
+        let mut k = 1;
+        while k < 64 {
+            let rs = self.decode(t)?;
+            let (r, s) = (rs >> 4, rs & 15);
+            if s == 0 {
+                if r != 15 {
+                    break;
+                }
+                k += 16;
+                continue;
+            }
+            k += r as usize;
+            if k > 63 {
+                return None;
+            }
+            block[ZIGZAG[k]] = self.value(s) as i16;
+            k += 1;
+        }
+        Some(())
+    }
+
+    /// A progressive scan's coefficients, their first bits (G.1.2.2).
+    fn ac_first(&mut self, t: &Huffman, block: &mut [i16; 64], scan: &Scan, run: &mut u32) -> Option<()> {
+        if *run > 0 {
+            *run -= 1;
+            return Some(());
+        }
+        let mut k = scan.start;
+        while k <= scan.end {
+            let rs = self.decode(t)?;
+            let (r, s) = (rs >> 4, rs & 15);
+            if s == 0 {
+                if r < 15 {
+                    *run = (1 << r) - 1 + self.bits(r as u32);
+                    break;
+                }
+                k += 16;
+                continue;
+            }
+            k += r as usize;
+            if k > 63 {
+                return None;
+            }
+            block[ZIGZAG[k]] = (self.value(s) << scan.low) as i16;
+            k += 1;
+        }
+        Some(())
+    }
+
+    /// And a further bit of them (G.1.2.3).
+    fn ac_refined(&mut self, t: &Huffman, block: &mut [i16; 64], scan: &Scan, run: &mut u32) -> Option<()> {
+        let one = 1i16 << scan.low;
+        let mut k = scan.start;
+        if *run == 0 {
+            while k <= scan.end {
+                let rs = self.decode(t)?;
+                let (mut r, s) = (rs >> 4, rs & 15);
+                let mut new = 0;
+                if s == 0 {
+                    if r < 15 {
+                        *run = (1 << r) + self.bits(r as u32);
+                        break;
+                    }
+                } else {
+                    new = if self.bit() == 1 { one } else { -one };
+                }
+                // Past `r` zeros, those not 0 on the way refined.
+                while k <= scan.end {
+                    let c = &mut block[ZIGZAG[k]];
+                    k += 1;
+                    if *c != 0 {
+                        self.refine(c, one);
+                    } else if r == 0 {
+                        *c = new;
+                        break;
+                    } else {
+                        r -= 1;
+                    }
+                }
+            }
+        }
+        if *run > 0 {
+            for &z in &ZIGZAG[k..=scan.end] {
+                if block[z] != 0 {
+                    self.refine(&mut block[z], one);
+                }
+            }
+            *run -= 1;
+        }
+        Some(())
+    }
+
+    fn refine(&mut self, c: &mut i16, one: i16) {
+        if self.bit() == 1 && *c & one == 0 {
+            *c = c.wrapping_add(if *c > 0 { one } else { -one });
+        }
     }
 }
 
@@ -380,6 +623,42 @@ mod tests {
         assert_eq!(idct(&c), [255; 64]);
         c[0] = -8 * 200;
         assert_eq!(idct(&c), [0; 64]);
+    }
+
+    /// A sum of the bytes as they go (FNV-1a).
+    fn sum(b: &[u8]) -> u32 {
+        b.iter().fold(0x811C_9DC5, |h, &x| (h ^ x as u32).wrapping_mul(0x0100_0193))
+    }
+
+    /// JPEGs of every kind, each the library's own pixels (the sums taken
+    /// when wc3-run's `examples/ijl.rs` found ours the same).
+    #[test]
+    fn every_kind_is_the_librarys() {
+        macro_rules! kinds {
+            ($($name:literal $channels:literal $sum:literal)*) => {$(
+                let i = super::image(include_bytes!(concat!("ijl-tests/", $name, ".jpg"))).expect($name);
+                assert_eq!((i.width, i.height, i.channels, sum(&i.pixels)), (19, 13, $channels, $sum), $name);
+            )*};
+        }
+        kinds! {
+            "cmyk-2x2" 4 3631838624
+            "cmyk-progressive-2x1" 4 620652136
+            "cmyk" 4 1411050301
+            "one" 1 144443383
+            "three-progressive-restarts" 3 3967341970
+            "three-restarts" 3 185449733
+            "three-scans" 3 185449733
+            "three-second-2x2" 3 1588482489
+        }
+    }
+
+    /// One with no end the library refuses, though its pixels are there.
+    #[test]
+    fn no_end_is_none() {
+        let b = include_bytes!("ijl-tests/cmyk.jpg");
+        assert!(super::decode(b).is_some());
+        assert!(super::decode(&b[..b.len() - 2]).is_none());
+        assert!(super::decode(&b[..b.len() / 2]).is_none());
     }
 
     #[test]
