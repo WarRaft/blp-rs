@@ -1,12 +1,12 @@
 //! The BLP format: [`Blp::parse`] reads the header, [`Blp::decode`] a mip,
-//! [`Blp::encode_from_rgba`] (feature `encode`) writes a BLP1 JPEG
+//! [`Blp::encode_from_rgba`] writes a BLP1 JPEG
 //! texture.
 
 #[allow(clippy::module_inception)]
 mod blp;
 pub(crate) mod decode;
 pub mod ijl;
-#[cfg(feature = "encode")]
+pub mod ijl_write;
 mod encode;
 mod parse;
 

@@ -12,7 +12,6 @@ fn gradient() -> (Vec<u8>, u32, u32) {
     (rgba, w, h)
 }
 
-#[cfg(feature = "encode")]
 #[test]
 fn encode_then_decode_keeps_colors_and_alpha() {
     let (rgba, w, h) = gradient();
@@ -40,7 +39,6 @@ fn encode_then_decode_keeps_colors_and_alpha() {
     }
 }
 
-#[cfg(feature = "encode")]
 #[test]
 fn opaque_image_has_no_alpha() {
     let (mut rgba, w, h) = gradient();
@@ -57,7 +55,6 @@ fn opaque_image_has_no_alpha() {
     );
 }
 
-#[cfg(feature = "encode")]
 #[test]
 fn skipped_mips_leave_holes_and_later_ones_are_kept() {
     let (rgba, w, h) = gradient();
@@ -74,7 +71,6 @@ fn skipped_mips_leave_holes_and_later_ones_are_kept() {
     assert!(blp.decode(&mips[3], &bytes).is_ok());
 }
 
-#[cfg(feature = "encode")]
 #[test]
 fn min_size_stops_the_chain() {
     let (rgba, w, h) = gradient();
@@ -95,7 +91,6 @@ fn min_size_stops_the_chain() {
     );
 }
 
-#[cfg(feature = "encode")]
 #[test]
 fn raw_mip_is_a_standalone_jpeg() {
     let (rgba, w, h) = gradient();
@@ -110,7 +105,6 @@ fn raw_mip_is_a_standalone_jpeg() {
     assert_eq!(dec.info().map(|i| (i.width, i.height)), Some((32, 16)));
 }
 
-#[cfg(feature = "encode")]
 #[test]
 fn non_power_of_two_is_scaled_up() {
     let rgba = vec![128u8; 3 * 5 * 4];

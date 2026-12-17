@@ -16,11 +16,7 @@ exclude = [
 ]
 
 [features]
-default = ["encode", "psd", "formats"]
-# Writing BLP. JPEG mips are compressed with libjpeg-turbo, a C library
-# built from source (needs cmake and a C compiler). Without it, decoding,
-# raw mip extraction and PNG/JPEG export still work.
-encode = ["dep:turbojpeg"]
+default = ["psd", "formats"]
 # Photoshop documents as input.
 psd = ["dep:psd"]
 # Every input format the `image` crate reads (AVIF, BMP, DDS, EXR, TGA,
@@ -35,4 +31,3 @@ sha2 = "0.10"
 jpeg-decoder = { version = "0.3.2", default-features = false }
 num_enum = "0.7.4"
 psd = { version = "0.3.3", optional = true }
-turbojpeg = { version = "1.3.3", optional = true }

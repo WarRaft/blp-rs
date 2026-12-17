@@ -16,10 +16,10 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
-//! Features (all on by default): `encode` (writing BLP, needs a C
-//! toolchain for libjpeg-turbo), `psd` (Photoshop input), `formats` (every
-//! format the `image` crate reads). With none of them the crate is pure
-//! Rust and still decodes BLP and exports PNG/JPEG.
+//! Features (all on by default): `psd` (Photoshop input), `formats`
+//! (every format the `image` crate reads). Pure Rust with or without
+//! them: BLP read as the game reads it (`ijl`) and written as Blizzard's
+//! were (`ijl_write`).
 
 pub mod any_image;
 pub mod blp;
@@ -34,7 +34,7 @@ mod jpg;
 mod psd;
 
 pub use crate::any_image::{AnyImage, AnyImageData, EncodeMipOptions, EncodeOptions};
-pub use crate::blp::{Blp, Encoding, Frame, TextureType, Version, ijl};
+pub use crate::blp::{Blp, Encoding, Frame, TextureType, Version, ijl, ijl_write};
 pub use crate::error::BlpError;
 pub use crate::traits::{FormatDetector, ImageDecoder};
 pub use image::{self, DynamicImage, RgbaImage};

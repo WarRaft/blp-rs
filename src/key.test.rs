@@ -28,7 +28,6 @@ fn key_is_pixels1() {
 /// The same picture as two JPEG BLPs (other qualities): each known by its
 /// first mip's pixels, two keys; perceptually near; the picture turned
 /// round, far.
-#[cfg(feature = "encode")]
 #[test]
 fn blp_keys_and_likeness() {
     let img = picture();

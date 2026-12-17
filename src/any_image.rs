@@ -66,7 +66,7 @@ pub enum EncodeOptions {
     Png { compression: Option<u8> },
     /// JPEG at `quality` 0–100.
     Jpeg { quality: u8 },
-    /// BLP1 JPEG (feature `encode`), or with `raw: Some(i)` the JPEG of a
+    /// BLP1 JPEG (as ijl15.dll writes it: `ijl_write`), or with `raw: Some(i)` the JPEG of a
     /// JPEG BLP's mip `i` as stored, without re-encoding.
     Blp { quality: u8, mip_options: Option<EncodeMipOptions>, raw: Option<usize> },
 }
@@ -266,7 +266,6 @@ impl AnyImage {
         Ok(out)
     }
 
-    #[cfg(feature = "encode")]
     fn encode_blp(&self, quality: u8, mip_options: Option<&EncodeMipOptions>) -> Result<Vec<u8>, BlpError> {
         let rgba = self.to_dynamic()?.into_rgba8();
         let (w, h) = rgba.dimensions();
@@ -274,8 +273,4 @@ impl AnyImage {
         Blp::encode_from_rgba(rgba.as_raw(), w, h, quality, &visible)
     }
 
-    #[cfg(not(feature = "encode"))]
-    fn encode_blp(&self, _: u8, _: Option<&EncodeMipOptions>) -> Result<Vec<u8>, BlpError> {
-        Err(BlpError::new("blp.encode.disabled"))
-    }
 }

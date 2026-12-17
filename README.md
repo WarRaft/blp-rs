@@ -30,6 +30,18 @@ JASS-Tree-sitter-Rust.
   `ijl::image`: one to four channels), one with no end refused. BLPs with
   other than four channels, and those refused, are still read by
   jpeg-decoder (its colors converted: not what the game shows).
+- **Write as Blizzard's were written, to the byte.** JPEG mips go
+  through `blp::ijl_write`: ijl15.dll's `ijlWrite` reproduced (the edge
+  filled with the last column and row, its integer FDCT, its quantization
+  by reciprocals, IJG's tables by quality, the standard Huffman tables,
+  the last byte filled with zeros). Every one of war3.mpq's 548 JPEG BLPs
+  was written so (its JFIF and comment, quality 80). Checked against the
+  library itself (wc3-run `examples/ijl_write.rs`: 12,576 pictures of
+  random sizes, every quality from 1 to 100 on one, the same bytes). A
+  BLP as theirs: the 624-byte header the mips share (up to `FF C0`), zeros
+  to 1180 where the first mip starts, the kind's field 4 with alpha, 5
+  without. Pure Rust: no C library. Decoded and written again, a mip is
+  rarely the same (913 of the 4,596 game mips): JPEG loses.
 - **Alpha as the game reads it:** a JPEG mip's alpha is its fourth
   channel even with no alpha bits (the game copies all four; some of its
   own textures hold 0 there); a palette mip's alpha bits other than 1, 4,
@@ -52,7 +64,6 @@ beta) keeps its mips in separate files: `Blp::decode_data`.
 
 | feature   | adds                                                                 |
 |-----------|----------------------------------------------------------------------|
-| `encode`  | writing BLP; builds libjpeg-turbo from source (cmake, a C compiler) |
 | `psd`     | Photoshop input                                                      |
 | `formats` | every format `image` reads (AVIF, BMP, DDS, EXR, TGA, TIFF, WebP …) |
 
